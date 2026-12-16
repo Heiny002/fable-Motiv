@@ -1070,3 +1070,39 @@ export async function adminUserActivity(): Promise<UserActivityRow[]> {
   // Postgres bigint comes back as number through PostgREST for these small counts.
   return (res.data ?? []) as UserActivityRow[];
 }
+
+// ---------- notes (bug reports / change requests) ----------
+
+export interface Note {
+  id: string;
+  user_id: string;
+  author_name: string;
+  page: string;
+  body: string;
+  created_at: string;
+}
+
+export async function createNote(input: {
+  user_id: string;
+  author_name: string;
+  page: string;
+  body: string;
+}): Promise<Note> {
+  return unwrap(await db().from("notes").insert(input).select("*").single<Note>());
+}
+
+/** A user's own notes, or every user's when `all` (admin only — the caller checks). */
+export async function listNotes(userId: string, all: boolean): Promise<Note[]> {
+  let q = db().from("notes").select("*").order("created_at", { ascending: false }).limit(200);
+  if (!all) q = q.eq("user_id", userId);
+  return unwrap(await q.returns<Note[]>());
+}
+
+/** Delete a note. Scoped to the owner unless `any` (admin). Returns whether a row went. */
+export async function deleteNote(userId: string, id: string, any: boolean): Promise<boolean> {
+  let q = db().from("notes").delete().eq("id", id);
+  if (!any) q = q.eq("user_id", userId);
+  const res = await q.select("id");
+  if (res.error) throw new Error(res.error.message);
+  return (res.data ?? []).length > 0;
+}
