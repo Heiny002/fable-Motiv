@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import NotesOverlay from "./NotesOverlay";
 
 const TABS = [
@@ -18,6 +18,18 @@ export default function TabBar() {
   // The page the user was on when they tapped Notes — this is what the note is tagged with.
   const [notePage, setNotePage] = useState("/");
   const textRef = useRef<HTMLTextAreaElement>(null);
+
+  // Arriving from a "new note" push (?notes=1): show the overlay. No keyboard
+  // here — that needs a tap — which is right, since the admin came to read.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("notes") !== "1") return;
+    params.delete("notes");
+    const rest = params.toString();
+    window.history.replaceState({}, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    setNotePage(window.location.pathname);
+    setNotesOpen(true);
+  }, []);
 
   function openNotes() {
     setNotePage(pathname);
