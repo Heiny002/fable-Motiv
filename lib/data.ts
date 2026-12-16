@@ -1080,6 +1080,7 @@ export interface Note {
   page: string;
   body: string;
   created_at: string;
+  done_at: string | null;
 }
 
 export async function createNote(input: {
@@ -1105,4 +1106,33 @@ export async function deleteNote(userId: string, id: string, any: boolean): Prom
   const res = await q.select("id");
   if (res.error) throw new Error(res.error.message);
   return (res.data ?? []).length > 0;
+}
+
+/** Mark a note done/not done. Scoped to the owner unless `any` (admin). */
+export async function setNoteDone(
+  userId: string,
+  id: string,
+  done: boolean,
+  any: boolean
+): Promise<Note | null> {
+  let q = db()
+    .from("notes")
+    .update({ done_at: done ? new Date().toISOString() : null })
+    .eq("id", id);
+  if (!any) q = q.eq("user_id", userId);
+  const res = await q.select("*").maybeSingle<Note>();
+  if (res.error) throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Other notes this user saved since `sinceIso` — used to avoid a push per note in a burst. */
+export async function countOtherRecentNotes(userId: string, excludeId: string, sinceIso: string): Promise<number> {
+  const res = await db()
+    .from("notes")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .neq("id", excludeId)
+    .gte("created_at", sinceIso);
+  if (res.error) throw new Error(res.error.message);
+  return res.count ?? 0;
 }

@@ -10,6 +10,7 @@ interface Note {
   page: string;
   body: string;
   created_at: string;
+  done_at: string | null;
 }
 
 function when(iso: string): string {
@@ -17,6 +18,49 @@ function when(iso: string): string {
   const sameDay = d.toDateString() === new Date().toDateString();
   const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   return sameDay ? time : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${time}`;
+}
+
+function NoteRow({
+  n,
+  admin,
+  onToggle,
+  onRemove,
+}: {
+  n: Note;
+  admin: boolean;
+  onToggle: (n: Note) => void;
+  onRemove: (id: string) => void;
+}) {
+  const done = !!n.done_at;
+  return (
+    <li className={`flex items-start gap-2.5 rounded-2xl p-3 ${done ? "bg-slate-50/60" : "bg-slate-50"}`}>
+      <button
+        onClick={() => onToggle(n)}
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 text-[11px] font-bold ${
+          done ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300 text-transparent"
+        }`}
+        aria-label={done ? "Mark not done" : "Mark done"}
+      >
+        ✓
+      </button>
+      <div className="min-w-0 flex-1">
+        <p className={`whitespace-pre-wrap text-[14px] ${done ? "text-slate-400 line-through" : "text-slate-800"}`}>
+          {n.body}
+        </p>
+        <p className="mt-1.5 text-[11px] text-slate-400">
+          {admin && <span className="font-semibold text-slate-500">{n.author_name} · </span>}
+          {pageLabel(n.page)} · {when(n.created_at)}
+        </p>
+      </div>
+      <button
+        onClick={() => onRemove(n.id)}
+        className="shrink-0 px-1 text-slate-300 hover:text-red-500"
+        aria-label="Delete note"
+      >
+        ✕
+      </button>
+    </li>
+  );
 }
 
 /**
@@ -35,6 +79,7 @@ const NotesOverlay = forwardRef<
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState(false);
+  const [showDone, setShowDone] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -89,10 +134,29 @@ const NotesOverlay = forwardRef<
     }
   }
 
+  async function toggleDone(n: Note) {
+    const done = !n.done_at;
+    const stamp = done ? new Date().toISOString() : null;
+    setNotes((list) => list.map((x) => (x.id === n.id ? { ...x, done_at: stamp } : x)));
+    try {
+      const r = await fetch(`/api/v1/notes/${n.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done }),
+      });
+      if (!r.ok) load();
+    } catch {
+      load();
+    }
+  }
+
   async function remove(id: string) {
     setNotes((list) => list.filter((n) => n.id !== id));
     await fetch(`/api/v1/notes/${id}`, { method: "DELETE" }).catch(() => load());
   }
+
+  const openNotes = notes.filter((n) => !n.done_at);
+  const doneNotes = notes.filter((n) => n.done_at);
 
   return (
     <div
@@ -137,29 +201,32 @@ const NotesOverlay = forwardRef<
 
         <div className="mt-4 min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            {admin ? `All notes (${notes.length})` : `Your notes (${notes.length})`}
+            {admin ? "All open notes" : "Your open notes"} ({openNotes.length})
           </h3>
-          {notes.length === 0 && <p className="text-xs text-slate-400">Nothing yet.</p>}
+          {openNotes.length === 0 && <p className="text-xs text-slate-400">Nothing open.</p>}
           <ul className="space-y-2">
-            {notes.map((n) => (
-              <li key={n.id} className="rounded-2xl bg-slate-50 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="whitespace-pre-wrap text-[14px] text-slate-800">{n.body}</p>
-                  <button
-                    onClick={() => remove(n.id)}
-                    className="shrink-0 px-1 text-slate-300 hover:text-red-500"
-                    aria-label="Delete note"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <p className="mt-1.5 text-[11px] text-slate-400">
-                  {admin && <span className="font-semibold text-slate-500">{n.author_name} · </span>}
-                  {pageLabel(n.page)} · {when(n.created_at)}
-                </p>
-              </li>
+            {openNotes.map((n) => (
+              <NoteRow key={n.id} n={n} admin={admin} onToggle={toggleDone} onRemove={remove} />
             ))}
           </ul>
+
+          {doneNotes.length > 0 && (
+            <>
+              <button
+                onClick={() => setShowDone((v) => !v)}
+                className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400"
+              >
+                {showDone ? "▾" : "▸"} Done ({doneNotes.length})
+              </button>
+              {showDone && (
+                <ul className="space-y-2">
+                  {doneNotes.map((n) => (
+                    <NoteRow key={n.id} n={n} admin={admin} onToggle={toggleDone} onRemove={remove} />
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>
