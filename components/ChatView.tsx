@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRecorder } from "@/lib/recorder";
 import { useSpeech } from "@/lib/speech";
 import TimerBadge, { type ActiveEvent } from "./TimerBadge";
 
@@ -55,6 +56,17 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
   const firedRef = useRef<Set<string>>(new Set());
   const seededRef = useRef(false);
   const speech = useSpeech();
+  const [voiceError, setVoiceError] = useState("");
+  // Dictated text is appended to whatever is already typed; the user reviews it before sending.
+  const onVoiceText = useCallback(
+    (t: string) => setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${t}` : t)),
+    []
+  );
+  const onVoiceError = useCallback((msg: string) => {
+    setVoiceError(msg);
+    setTimeout(() => setVoiceError(""), 6000);
+  }, []);
+  const recorder = useRecorder(onVoiceText, onVoiceError);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -139,6 +151,8 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
   async function send(seed?: string) {
     const text = (seed ?? input).trim();
     if (!text || busy) return;
+    // Send is a tap: unlock audio now so the auto-spoken reply is allowed to play on iOS.
+    if (speech.autoSpeak) speech.unlock();
     if (!seed) setInput("");
     setBusy(true);
     const nowIso = new Date().toISOString();
@@ -319,6 +333,17 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
       </div>
 
       <div className="sticky bottom-20 border-t border-slate-200 bg-white px-3 py-2">
+        {(voiceError || recorder.state !== "idle") && (
+          <p
+            className={`mb-1.5 px-1 text-[12px] ${voiceError ? "text-red-600" : "text-slate-500"}`}
+            role="status"
+          >
+            {voiceError ||
+              (recorder.state === "recording"
+                ? `Listening… ${Math.floor(recorder.seconds / 60)}:${String(recorder.seconds % 60).padStart(2, "0")} — tap the mic to stop`
+                : "Transcribing…")}
+          </p>
+        )}
         <div className="flex items-end gap-2">
           <textarea
             className="max-h-32 flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[15px] outline-none focus:border-brand-500"
@@ -333,6 +358,28 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
               }
             }}
           />
+          {recorder.supported && (
+            <button
+              onClick={recorder.state === "recording" ? recorder.stop : recorder.start}
+              disabled={recorder.state === "transcribing" || busy}
+              className={`rounded-full p-3 shadow disabled:opacity-40 active:scale-95 ${
+                recorder.state === "recording"
+                  ? "animate-pulse bg-red-500 text-white"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+              aria-label={recorder.state === "recording" ? "Stop recording" : "Speak a message"}
+            >
+              {recorder.state === "recording" ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M6 6h12v12H6z" />
+                </svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z" />
+                </svg>
+              )}
+            </button>
+          )}
           <button
             onClick={() => send()}
             disabled={busy || !input.trim()}
