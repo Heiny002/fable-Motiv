@@ -812,22 +812,42 @@ export async function recordUsage(userId: string, kind: string): Promise<void> {
   if (res.error) throw new Error(res.error.message);
 }
 
-export async function countUsageSince(userId: string, sinceIso: string): Promise<number> {
-  const res = await db()
+/** Restrict a usage query to some kinds (`only`) or everything but some kinds (`except`). */
+export interface KindFilter {
+  only?: string[];
+  except?: string[];
+}
+
+export async function countUsageSince(
+  userId: string,
+  sinceIso: string,
+  kinds: KindFilter = {}
+): Promise<number> {
+  let q = db()
     .from("usage_events")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .gte("created_at", sinceIso);
+  if (kinds.only) q = q.in("kind", kinds.only);
+  if (kinds.except) q = q.not("kind", "in", `(${kinds.except.join(",")})`);
+  const res = await q;
   if (res.error) throw new Error(res.error.message);
   return res.count ?? 0;
 }
 
-export async function earliestUsageSince(userId: string, sinceIso: string): Promise<string | null> {
-  const res = await db()
+export async function earliestUsageSince(
+  userId: string,
+  sinceIso: string,
+  kinds: KindFilter = {}
+): Promise<string | null> {
+  let q = db()
     .from("usage_events")
     .select("created_at")
     .eq("user_id", userId)
-    .gte("created_at", sinceIso)
+    .gte("created_at", sinceIso);
+  if (kinds.only) q = q.in("kind", kinds.only);
+  if (kinds.except) q = q.not("kind", "in", `(${kinds.except.join(",")})`);
+  const res = await q
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle<{ created_at: string }>();
