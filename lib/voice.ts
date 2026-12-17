@@ -19,6 +19,11 @@ export const MAX_TTS_CHARS = 3000;
 /** The voice ElevenLabs uses in its own API examples — a safe default for any account. */
 const DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 
+/** Built-in voice choices per coach style (chosen by the owner); env vars override these. */
+const STYLE_VOICES: Partial<Record<CoachStyle, string>> = {
+  drill_sergeant: "Csl0vkcBfWnfYT30wkjW",
+};
+
 /**
  * Voice per coach style. Each can be overridden with an env var holding a
  * voice_id from the ElevenLabs Voice Library (voice IDs aren't secrets).
@@ -30,7 +35,12 @@ export function voiceFor(style: CoachStyle): string {
     challenging: process.env.ELEVENLABS_VOICE_CHALLENGING,
     drill_sergeant: process.env.ELEVENLABS_VOICE_DRILL_SERGEANT,
   };
-  return byStyle[style]?.trim() || process.env.ELEVENLABS_VOICE_ID?.trim() || DEFAULT_VOICE;
+  return (
+    byStyle[style]?.trim() ||
+    STYLE_VOICES[style] ||
+    process.env.ELEVENLABS_VOICE_ID?.trim() ||
+    DEFAULT_VOICE
+  );
 }
 
 export function sttConfigured(): boolean {
