@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRecorder } from "@/lib/recorder";
 import { useSpeech } from "@/lib/speech";
+import { createAudioContext, recordUtterance, voiceModeSupported } from "@/lib/vad";
 import TimerBadge, { type ActiveEvent } from "./TimerBadge";
 
 interface Msg {
@@ -57,16 +57,25 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
   const seededRef = useRef(false);
   const speech = useSpeech();
   const [voiceError, setVoiceError] = useState("");
-  // Dictated text is appended to whatever is already typed; the user reviews it before sending.
-  const onVoiceText = useCallback(
-    (t: string) => setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${t}` : t)),
-    []
-  );
   const onVoiceError = useCallback((msg: string) => {
     setVoiceError(msg);
     setTimeout(() => setVoiceError(""), 6000);
   }, []);
-  const recorder = useRecorder(onVoiceText, onVoiceError);
+
+  // ---- Hands-free voice mode: listen -> transcribe -> send -> speak -> listen ----
+  type VoicePhase = "listening" | "hearing" | "thinking" | "speaking";
+  const [voiceOK, setVoiceOK] = useState(false);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("listening");
+  const voiceRef = useRef<{ on: boolean; ctx: AudioContext | null; abort: AbortController | null }>({
+    on: false,
+    ctx: null,
+    abort: null,
+  });
+  // The loop runs across many renders; always call the latest send().
+  const sendRef = useRef<typeof send>(null as unknown as typeof send);
+
+  useEffect(() => setVoiceOK(voiceModeSupported()), []);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -148,25 +157,121 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, busy]);
 
-  async function send(seed?: string) {
+  const exitVoice = useCallback(
+    (msg?: string) => {
+      const v = voiceRef.current;
+      v.on = false;
+      v.abort?.abort();
+      v.abort = null;
+      speech.cancel();
+      v.ctx?.close().catch(() => {});
+      v.ctx = null;
+      setVoiceMode(false);
+      if (msg) onVoiceError(msg);
+    },
+    [speech, onVoiceError]
+  );
+
+  async function voiceLoop() {
+    const v = voiceRef.current;
+    while (v.on && v.ctx) {
+      setVoicePhase("listening");
+      const abort = new AbortController();
+      v.abort = abort;
+      let audio: Blob | null;
+      try {
+        audio = await recordUtterance(v.ctx, abort.signal, () => setVoicePhase("hearing"));
+      } catch {
+        return exitVoice("Microphone access was blocked. Allow it in your phone or browser settings.");
+      }
+      if (!v.on) return;
+      if (!audio) continue; // silence or a short noise — keep listening
+
+      setVoicePhase("thinking");
+      let text = "";
+      try {
+        const form = new FormData();
+        form.append("audio", audio, "speech");
+        const res = await fetch("/api/v1/voice/transcribe", { method: "POST", body: form });
+        const data = await res.json().catch(() => ({}));
+        if (!v.on) return;
+        if (res.status === 429 || res.status === 503) return exitVoice(data.error ?? "Voice isn't available right now.");
+        if (!res.ok) {
+          onVoiceError(data.error ?? "Didn't catch that — try again.");
+          continue;
+        }
+        text = (data.text ?? "").trim();
+      } catch {
+        if (!v.on) return;
+        onVoiceError("Network hiccup — try again.");
+        continue;
+      }
+      if (!text) continue;
+
+      const reply = await sendRef.current(text, { voice: true });
+      if (!v.on) return;
+      if (!reply) return exitVoice("Couldn't reach your coach — voice mode ended.");
+
+      setVoicePhase("speaking");
+      await new Promise<void>((resolve) => {
+        // Safety net: never hang the loop if playback never reports finishing.
+        const guard = setTimeout(resolve, 3 * 60 * 1000);
+        speech.speak(reply.text, reply.id, {
+          onEnd: () => {
+            clearTimeout(guard);
+            resolve();
+          },
+        });
+      });
+    }
+  }
+
+  /** Must run inside the tap: unlocks audio, creates the AudioContext, and asks for the mic. */
+  function enterVoice() {
+    if (voiceRef.current.on) return;
+    speech.unlock();
+    voiceRef.current = { on: true, ctx: createAudioContext(), abort: null };
+    setVoiceError("");
+    setVoiceMode(true);
+    voiceLoop(); // its first step calls getUserMedia synchronously, still inside the tap
+  }
+
+  // Release the mic if the chat unmounts mid-conversation. Runs on unmount only:
+  // exitVoice is rebuilt every render, so depending on it would end voice mode
+  // after every re-render.
+  const exitVoiceRef = useRef(exitVoice);
+  exitVoiceRef.current = exitVoice;
+  useEffect(() => () => exitVoiceRef.current(), []);
+
+  /**
+   * Send a message and stream the coach's reply into the chat. Resolves to the
+   * final reply (so voice mode can speak it), or null if it failed.
+   */
+  async function send(
+    seed?: string,
+    opts: { voice?: boolean } = {}
+  ): Promise<{ id: string; text: string } | null> {
     const text = (seed ?? input).trim();
-    if (!text || busy) return;
+    if (!text || busy) return null;
     // Send is a tap: unlock audio now so the auto-spoken reply is allowed to play on iOS.
     if (speech.autoSpeak) speech.unlock();
     if (!seed) setInput("");
     setBusy(true);
     const nowIso = new Date().toISOString();
+    const replyId = `a-${Date.now()}`;
+    let reply = "";
+    let failed = false;
     setMessages((m) => [
       ...m,
       { id: `u-${Date.now()}`, role: "user", content: text, created_at: nowIso },
-      { id: `a-${Date.now()}`, role: "assistant", content: "", created_at: nowIso },
+      { id: replyId, role: "assistant", content: "", created_at: nowIso },
     ]);
 
     try {
       const res = await fetch("/api/v1/coach/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, voice: !!opts.voice }),
       });
       if (res.status === 429) {
         // Daily cap: show the server's explanation instead of a generic failure.
@@ -195,6 +300,7 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
               memory?: { kind: string; content: string };
             };
             if (event.type === "text" && event.text) {
+              reply += event.text;
               setMessages((m) => {
                 const copy = [...m];
                 const last = copy[copy.length - 1];
@@ -228,6 +334,7 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
         }
       }
     } catch (err) {
+      failed = true;
       const note =
         err instanceof CapError ? err.message : "Hmm, I couldn't respond just now. Try again in a moment.";
       setMessages((m) => {
@@ -240,7 +347,8 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
       });
     } finally {
       setBusy(false);
-      if (speech.autoSpeak) {
+      // Voice mode speaks the reply itself (and then listens again).
+      if (!opts.voice && speech.autoSpeak) {
         setMessages((m) => {
           const last = m[m.length - 1];
           if (last?.role === "assistant" && last.content) speech.speak(last.content, last.id);
@@ -248,7 +356,9 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
         });
       }
     }
+    return failed || !reply.trim() ? null : { id: replyId, text: reply };
   }
+  sendRef.current = send;
 
   return (
     <div className="flex min-h-[calc(100dvh-5rem)] flex-col">
@@ -333,17 +443,49 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
       </div>
 
       <div className="sticky bottom-20 border-t border-slate-200 bg-white px-3 py-2">
-        {(voiceError || recorder.state !== "idle") && (
-          <p
-            className={`mb-1.5 px-1 text-[12px] ${voiceError ? "text-red-600" : "text-slate-500"}`}
-            role="status"
-          >
-            {voiceError ||
-              (recorder.state === "recording"
-                ? `Listening… ${Math.floor(recorder.seconds / 60)}:${String(recorder.seconds % 60).padStart(2, "0")} — tap the mic to stop`
-                : "Transcribing…")}
+        {voiceError && (
+          <p className="mb-1.5 px-1 text-[12px] text-red-600" role="status">
+            {voiceError}
           </p>
         )}
+        {voiceMode ? (
+          <button
+            onClick={() => exitVoice()}
+            className="flex w-full items-center gap-3 rounded-2xl bg-slate-900 px-4 py-3.5 text-left text-white active:scale-[0.99]"
+            aria-label="End voice mode"
+          >
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+              <span
+                className={`absolute inset-0 rounded-full ${
+                  voicePhase === "hearing"
+                    ? "animate-ping bg-red-400/60"
+                    : voicePhase === "speaking"
+                      ? "animate-ping bg-brand-400/50"
+                      : voicePhase === "thinking"
+                        ? "animate-pulse bg-white/20"
+                        : "animate-pulse bg-white/10"
+                }`}
+              />
+              <span
+                className={`relative h-4 w-4 rounded-full ${
+                  voicePhase === "hearing" ? "bg-red-500" : voicePhase === "speaking" ? "bg-brand-400" : "bg-white"
+                }`}
+              />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-semibold">
+                {voicePhase === "listening"
+                  ? "Listening…"
+                  : voicePhase === "hearing"
+                    ? "Go ahead — I'm listening"
+                    : voicePhase === "thinking"
+                      ? "Thinking…"
+                      : "Coach is talking…"}
+              </span>
+              <span className="block text-[12px] text-white/60">Voice mode on · tap to end</span>
+            </span>
+          </button>
+        ) : (
         <div className="flex items-end gap-2">
           <textarea
             className="max-h-32 flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[15px] outline-none focus:border-brand-500"
@@ -358,26 +500,16 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
               }
             }}
           />
-          {recorder.supported && (
+          {voiceOK && (
             <button
-              onClick={recorder.state === "recording" ? recorder.stop : recorder.start}
-              disabled={recorder.state === "transcribing" || busy}
-              className={`rounded-full p-3 shadow disabled:opacity-40 active:scale-95 ${
-                recorder.state === "recording"
-                  ? "animate-pulse bg-red-500 text-white"
-                  : "bg-slate-100 text-slate-600"
-              }`}
-              aria-label={recorder.state === "recording" ? "Stop recording" : "Speak a message"}
+              onClick={enterVoice}
+              disabled={busy}
+              className="rounded-full bg-slate-100 p-3 text-slate-600 shadow disabled:opacity-40 active:scale-95"
+              aria-label="Start voice mode"
             >
-              {recorder.state === "recording" ? (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M6 6h12v12H6z" />
-                </svg>
-              ) : (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z" />
-                </svg>
-              )}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z" />
+              </svg>
             </button>
           )}
           <button
@@ -391,6 +523,7 @@ export default function ChatView({ coachLabel }: { coachLabel: string }) {
             </svg>
           </button>
         </div>
+        )}
       </div>
     </div>
   );

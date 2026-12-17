@@ -50,6 +50,8 @@ export function useSpeech() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const unlockedRef = useRef(false);
   const cacheRef = useRef(new Map<string, string>()); // message id -> audio object URL
+  // Called once when the given message finishes playing (voice mode listens again then).
+  const onEndRef = useRef<{ id: string; cb: () => void } | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -87,12 +89,18 @@ export function useSpeech() {
       speakingIdRef.current = null;
       setSpeakingId(null);
     }
+    const end = onEndRef.current;
+    if (end && end.id === id) {
+      onEndRef.current = null;
+      end.cb();
+    }
   }, []);
 
   const cancel = useCallback(() => {
     if (typeof window === "undefined") return;
     audioRef.current?.pause();
     window.speechSynthesis?.cancel();
+    onEndRef.current = null; // a cancel is not a "finished" — callers handle their own stop
     speakingIdRef.current = null;
     setSpeakingId(null);
   }, []);
@@ -110,13 +118,17 @@ export function useSpeech() {
   );
 
   const speak = useCallback(
-    (text: string, id: string) => {
+    (text: string, id: string, opts: { onEnd?: () => void } = {}) => {
       if (typeof window === "undefined") return;
       const clean = text.trim();
-      if (!clean) return;
+      if (!clean) {
+        opts.onEnd?.();
+        return;
+      }
       // Tapping the message that's playing stops it.
       if (speakingIdRef.current === id) return cancel();
       cancel();
+      if (opts.onEnd) onEndRef.current = { id, cb: opts.onEnd };
       speakingIdRef.current = id;
       setSpeakingId(id);
       unlock(); // no-op once unlocked; must happen before any await

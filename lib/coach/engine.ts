@@ -69,7 +69,8 @@ function sanitizeTranscript(msgs: Anthropic.MessageParam[]): Anthropic.MessagePa
  */
 export async function* coachTurn(
   user: PublicUser,
-  userMessage: string
+  userMessage: string,
+  opts: { voice?: boolean } = {}
 ): AsyncGenerator<CoachStreamEvent> {
   const client = anthropicClient();
   await addMessage({ user_id: user.id, role: "user", content: userMessage });
@@ -111,6 +112,7 @@ export async function* coachTurn(
       powerDays.length === 0 && powerToday.length === 0 && powerTomorrow.length === 0,
     todayStr,
     streak: computeStreak(checkIns, user.timezone),
+    voice: opts.voice,
   });
 
   // Rebuild the model transcript from stored structured content: messages that

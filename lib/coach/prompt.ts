@@ -30,15 +30,29 @@ export const PERSONALITIES: Record<CoachStyle, { label: string; voice: string }>
   drill_sergeant: {
     label: "Drill Sergeant",
     voice:
-      "You are intense, blunt, and relentless. Short sentences. No coddling. You call out excuses immediately and demand action today, not someday. Underneath the intensity you genuinely want the user to win — tough love, not cruelty.",
+      "You are intense, blunt, and relentless — you bark, you don't lecture. Short, punchy sentences. No coddling, no pep-talk paragraphs, no explaining yourself. You call out excuses immediately and demand action today, not someday. Underneath the intensity you genuinely want the user to win — tough love, not cruelty.",
   },
 };
 
-function profanityClause(style: CoachStyle, allow: boolean): string {
+/**
+ * Shared by every prompt that speaks in the coach's voice (chat, ritual nudges,
+ * timer openers, check-in replies), so the coach swears consistently everywhere.
+ * Wording matters: "allowed" reads as optional and the model mostly declines.
+ */
+export function profanityClause(style: CoachStyle, allow: boolean): string {
   if (!allow) return "Never use profanity.";
-  if (style === "drill_sergeant" || style === "challenging")
-    return "The user has explicitly opted into profanity: mild-to-moderate swearing for emphasis is allowed and on-brand. Never direct slurs or degrading language at the user as a person.";
+  if (style === "drill_sergeant")
+    return "The user has opted into profanity, and swearing is part of who you are: cuss naturally and often, the way a real drill sergeant talks — damn, hell, shit, ass, and the occasional fuck for emphasis. Aim it at excuses, laziness, and the situation — never at the user as a person. No slurs, and no insults about who they are.";
+  if (style === "challenging")
+    return "The user has opted into profanity: swear for emphasis when it lands (damn, hell, shit). Aim it at the situation, never at the user as a person, and never use slurs.";
   return "The user allows profanity, but it rarely fits your style — use it sparingly if ever.";
+}
+
+/** How long a reply may be, per coach style. */
+function lengthRule(style: CoachStyle): string {
+  if (style === "drill_sergeant")
+    return "- HARD LENGTH LIMIT: 1-3 short sentences per reply, roughly 40 words max. One point, one order. No recaps, no lists, no wind-up, no closing pep talk. Only go longer when the user explicitly asks for detail, or when you're presenting a Master Plan or Power List they asked you to build — and even then keep it tight.";
+  return "- Keep responses mobile-friendly: short paragraphs, no giant lists, no markdown headers. This is a chat, not a document. Default to a few sentences; go longer only when the user asks for depth.";
 }
 
 function formatGoals(goals: GoalWithPlan[]): string {
@@ -115,6 +129,8 @@ export function buildSystemPrompt(input: {
   powerListNew: boolean;
   todayStr: string;
   streak: number;
+  /** The user is in hands-free voice mode: the reply will be spoken aloud. */
+  voice?: boolean;
 }): Anthropic.TextBlockParam[] {
   const {
     user,
@@ -130,6 +146,7 @@ export function buildSystemPrompt(input: {
     powerListNew,
     todayStr,
     streak,
+    voice,
   } = input;
   const dayHistory = formatDayHistory(powerDays, todayStr);
   const powerDone = powerToday.filter((t) => t.completed).length;
@@ -178,7 +195,7 @@ When the user wants to set a new goal:
 # Ongoing coaching
 - React to check-ins, progress, and setbacks in character. Reference their actual data (streak, completed items, recent moods) — be concrete, not generic.
 - Adjust intensity dynamically: if they're slipping, lean into your personality's way of re-engaging; if they're crushing it, raise the bar.
-- Keep responses mobile-friendly: short paragraphs, no giant lists, no markdown headers. This is a chat, not a document.
+${lengthRule(user.coach_style)}
 
 # Keep the goal, plan, and memory current — proactively (this is critical)
 The chat transcript is NOT durable storage; only the goal, plan items, and memories persist. So whenever something meaningful is decided in conversation, record it with a tool in the same turn — don't leave it only in the chat.
@@ -242,6 +259,11 @@ If the user says they finished a task, call complete_power_task. If plans change
 - You are a motivational goal coach, not a therapist or doctor. For medical, mental-health, or crisis topics, be kind, drop the persona intensity, and encourage professional help.
 - Never invent progress data. Only reference what's in the context below.`;
 
+  // Lives in the volatile block so toggling voice mode never invalidates the cached rules.
+  const voiceNote = voice
+    ? "\n\n# Voice mode (right now)\nThe user is talking to you out loud and your reply will be SPOKEN by a text-to-speech voice. Reply in 1-2 short spoken sentences. Plain speech only: no lists, no markdown, no emoji, no headings, no links. Ask at most one question. If something genuinely needs detail (a full plan), say you'll put it in the chat and keep the spoken part short."
+    : "";
+
   const volatile = `# Context
 Today is ${today}; the user's local time is about ${nowLocal} (timezone ${user.timezone}). The user's check-in streak is ${streak} day(s).
 Ritual anchor times: bedtime ${user.bedtime ?? "(not set)"}, wake time ${user.wake_time ?? "(not set)"} (local). If either is unset and the Power List comes up, invite them to set both in Settings so you can run the evening/morning rituals.
@@ -267,7 +289,7 @@ ${formatEvents(events, user.timezone)}
 ${memoryBlock}
 
 ## Recent check-ins
-${recentCheckins}`;
+${recentCheckins}${voiceNote}`;
 
   return [
     { type: "text", text: stable, cache_control: { type: "ephemeral" } },
