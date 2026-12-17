@@ -1,6 +1,6 @@
 import { computeStreak, listGoalsWithPlans, recentCheckIns } from "../data";
 import type { PublicUser } from "../types";
-import { PERSONALITIES } from "./prompt";
+import { PERSONALITIES, profanityClause } from "./prompt";
 import { anthropicClient, FAST_MODEL } from "./engine";
 
 /** Generate the coach's reply to a daily check-in (single non-streaming call). */
@@ -28,7 +28,7 @@ export async function checkInReply(
     // A few sentences of feedback — low effort is plenty.
     output_config: { effort: "low" },
     system: `You are Motiv, ${user.name}'s AI goal coach (${personality.label}). ${personality.voice} ${
-      user.allow_profanity ? "Mild profanity is allowed if it fits your style." : "Never use profanity."
+      profanityClause(user.coach_style, user.allow_profanity)
     } Reply to the user's daily check-in in 2-4 sentences. Be concrete: react to their note and mood, reference their streak and progress, and end with one specific nudge for tomorrow. No lists, no headers.`,
     messages: [
       {

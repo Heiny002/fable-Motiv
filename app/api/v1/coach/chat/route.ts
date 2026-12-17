@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const schema = z.object({ message: z.string().min(1).max(4000) });
+const schema = z.object({ message: z.string().min(1).max(4000), voice: z.boolean().optional() });
 
 // GET: chat history
 export const GET = withUser(async (user) => {
@@ -24,7 +24,7 @@ export const GET = withUser(async (user) => {
 
 // POST: one coach turn, streamed back as SSE
 export const POST = withUser(async (user, req) => {
-  const { message } = await parseBody(req, schema);
+  const { message, voice } = await parseBody(req, schema);
 
   const usage = await takeUsage(user, "chat");
   if (!usage.ok) {
@@ -39,7 +39,7 @@ export const POST = withUser(async (user, req) => {
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        for await (const event of coachTurn(user, message)) {
+        for await (const event of coachTurn(user, message, { voice })) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         }
       } catch (err) {

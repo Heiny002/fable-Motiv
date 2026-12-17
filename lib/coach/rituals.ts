@@ -3,7 +3,7 @@ import { userLocalDate } from "../date";
 import { sendPushToUser } from "../push";
 import type { PublicUser } from "../types";
 import { anthropicClient, FAST_MODEL } from "./engine";
-import { PERSONALITIES } from "./prompt";
+import { PERSONALITIES, profanityClause } from "./prompt";
 
 export type RitualKind = "evening" | "morning";
 
@@ -85,7 +85,7 @@ export async function fireRitual(
         // One short opener — no need to spend deep reasoning on it.
         output_config: { effort: "low" },
         system: `You are Motiv, ${user.name}'s AI goal coach (${personality.label}). ${personality.voice} ${
-          user.allow_profanity ? "Mild profanity is allowed if it fits your style." : "Never use profanity."
+          profanityClause(user.coach_style, user.allow_profanity)
         } Write a short opener (1-3 sentences). No preamble, no lists, no markdown headers.`,
         messages: [{ role: "user", content: context }],
       });
@@ -127,7 +127,7 @@ export async function fireDayClosed(
         thinking: { type: "adaptive" },
         output_config: { effort: "low" },
         system: `You are Motiv, ${user.name}'s AI goal coach (${personality.label}). ${personality.voice} ${
-          user.allow_profanity ? "Mild profanity is allowed if it fits your style." : "Never use profanity."
+          profanityClause(user.coach_style, user.allow_profanity)
         } Write a short message (1-3 sentences). No preamble, no lists, no markdown headers.`,
         messages: [
           {
