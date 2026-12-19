@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseBody, withUser } from "@/lib/api";
 import { capMessage, takeUsage } from "@/lib/usage";
-import { MAX_TTS_CHARS, speakableText, synthesize, ttsConfigured, voiceFor } from "@/lib/voice";
+import { MAX_TTS_CHARS, speakableText, synthesize, ttsConfigured, ttsModel, voiceFor } from "@/lib/voice";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -28,7 +28,10 @@ export const POST = withUser(async (user, req) => {
   }
 
   try {
-    const upstream = await synthesize(text, voiceFor(user.coach_style));
+    const voice = voiceFor(user.coach_style);
+    const upstream = await synthesize(text, voice);
+    // One line per playback, so "does it sound wrong?" can be checked against what was asked for.
+    console.log(`[voice] tts ok model=${ttsModel()} voice=${voice} style=${user.coach_style} chars=${text.length}`);
     return new Response(upstream.body, {
       headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
     });

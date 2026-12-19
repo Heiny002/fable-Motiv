@@ -8,12 +8,22 @@ const GROQ_MODEL = "whisper-large-v3-turbo";
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // we stop well under Groq's 25 MB
 
 // ElevenLabs text-to-speech. Verified against ElevenLabs' docs:
-// POST /v1/text-to-speech/{voice_id}, xi-api-key header. eleven_flash_v2_5 is
-// the low-latency model at half the per-character price.
+// POST /v1/text-to-speech/{voice_id}, xi-api-key header.
+//
+// Model: eleven_multilingual_v2, which the docs list for "Quality" and confirm on
+// this endpoint. We used eleven_flash_v2_5 (cheapest, ~100 ms) at first, but
+// voices chosen on the ElevenLabs dashboard — which previews on the quality
+// models — sounded different and inconsistent on it. Quality costs about twice
+// the credits per character. ELEVENLABS_MODEL overrides it (e.g. to try another).
 const EL_BASE = "https://api.elevenlabs.io/v1/text-to-speech";
-const EL_MODEL = "eleven_flash_v2_5";
-const EL_FORMAT = "mp3_44100_64"; // small files; available on every tier
+const EL_DEFAULT_MODEL = "eleven_multilingual_v2";
+const EL_FORMAT = "mp3_44100_128"; // the API default; 128 kbps is available on every tier
+
+export function ttsModel(): string {
+  return process.env.ELEVENLABS_MODEL?.trim() || EL_DEFAULT_MODEL;
+}
 // We bill by character, so cap what one tap can cost. Coach replies are far shorter.
+// (Multilingual v2 accepts up to 10,000 characters per request.)
 export const MAX_TTS_CHARS = 3000;
 
 /** The voice ElevenLabs uses in its own API examples — a safe default for any account. */
@@ -88,7 +98,7 @@ export async function synthesize(text: string, voiceId: string): Promise<Respons
       "Content-Type": "application/json",
       Accept: "audio/mpeg",
     },
-    body: JSON.stringify({ text, model_id: EL_MODEL }),
+    body: JSON.stringify({ text, model_id: ttsModel() }),
   });
   if (!res.ok) {
     throw new Error(`elevenlabs ${res.status}: ${(await res.text()).slice(0, 300)}`);
