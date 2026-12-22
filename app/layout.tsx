@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   description: "Set goals, build a real plan with your AI coach, and get held accountable every day.",
   manifest: "/manifest.json",
   appleWebApp: { capable: true, statusBarStyle: "default", title: "Motiv.ai" },
-  icons: { icon: "/icon.svg", apple: "/icon.svg" },
+  icons: { icon: "/icon.svg", apple: "/apple-icon.png" },
 };
 
 export const viewport: Viewport = {
