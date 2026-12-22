@@ -1156,3 +1156,68 @@ export async function countOtherRecentNotes(userId: string, excludeId: string, s
   if (res.error) throw new Error(res.error.message);
   return res.count ?? 0;
 }
+
+// ---------- waitlist (public landing page) ----------
+
+export interface WaitlistEntry {
+  id: string;
+  email: string;
+  wants_beta: boolean;
+  wants_v1: boolean;
+  created_at: string;
+}
+
+/** Add an email to the waitlist. Signing up again adds releases, never removes them. */
+export async function joinWaitlist(input: {
+  email: string;
+  beta: boolean;
+  v1: boolean;
+  ipHash: string | null;
+}): Promise<void> {
+  const res = await db().from("waitlist").insert({
+    email: input.email,
+    wants_beta: input.beta,
+    wants_v1: input.v1,
+    ip_hash: input.ipHash,
+  });
+  if (!res.error) return;
+  if (res.error.code !== "23505") throw new Error(res.error.message);
+
+  // Already on the list: turn on whatever they just picked.
+  const patch: { wants_beta?: true; wants_v1?: true } = {};
+  if (input.beta) patch.wants_beta = true;
+  if (input.v1) patch.wants_v1 = true;
+  const upd = await db().from("waitlist").update(patch).eq("email", input.email);
+  if (upd.error) throw new Error(upd.error.message);
+}
+
+/** How many new emails one visitor (by hashed IP) has added since `sinceIso`. */
+export async function countRecentWaitlistJoins(ipHash: string, sinceIso: string): Promise<number> {
+  const res = await db()
+    .from("waitlist")
+    .select("id", { count: "exact", head: true })
+    .eq("ip_hash", ipHash)
+    .gte("created_at", sinceIso);
+  if (res.error) throw new Error(res.error.message);
+  return res.count ?? 0;
+}
+
+export async function listWaitlist(): Promise<WaitlistEntry[]> {
+  // Supabase returns at most 1,000 rows per request, so page through them all:
+  // the launch email is sent from this list and must not miss the earliest people.
+  const PAGE = 1000;
+  const all: WaitlistEntry[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = unwrap(
+      await db()
+        .from("waitlist")
+        .select("id, email, wants_beta, wants_v1, created_at")
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, from + PAGE - 1)
+        .returns<WaitlistEntry[]>()
+    );
+    all.push(...rows);
+    if (rows.length < PAGE) return all;
+  }
+}
