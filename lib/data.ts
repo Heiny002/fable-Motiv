@@ -401,6 +401,7 @@ export async function createScheduledEvent(input: {
   summary?: string;
   debrief_prompt?: string;
   fire_at: string;
+  hold_if_busy?: boolean;
 }): Promise<ScheduledEvent> {
   return unwrap(
     await db().from("scheduled_events").insert(input).select("*").single<ScheduledEvent>()
@@ -1220,4 +1221,60 @@ export async function listWaitlist(): Promise<WaitlistEntry[]> {
     all.push(...rows);
     if (rows.length < PAGE) return all;
   }
+}
+
+// ---------- connected calendars ----------
+
+export interface CalendarConnection {
+  user_id: string;
+  provider: "apple";
+  account: string;
+  /** Encrypted by lib/calendar/crypto. */
+  secret_enc: string;
+  home_url: string;
+  addresses: string[];
+  calendars: Array<{ url: string; name: string; writable: boolean; shared: boolean }>;
+  calendars_synced_at: string;
+  default_calendar: string | null;
+  status: "active" | "expired";
+  created_at: string;
+}
+
+export async function getCalendarConnection(userId: string): Promise<CalendarConnection | null> {
+  const res = await db()
+    .from("calendar_connections")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("provider", "apple")
+    .maybeSingle<CalendarConnection>();
+  if (res.error) throw new Error(res.error.message);
+  return res.data;
+}
+
+export async function saveCalendarConnection(row: Omit<CalendarConnection, "created_at">): Promise<void> {
+  const res = await db().from("calendar_connections").upsert(row, { onConflict: "user_id,provider" });
+  if (res.error) throw new Error(res.error.message);
+}
+
+export async function updateCalendarConnection(
+  userId: string,
+  patch: Partial<Pick<CalendarConnection, "calendars" | "calendars_synced_at" | "default_calendar" | "status">>
+): Promise<void> {
+  const res = await db().from("calendar_connections").update(patch).eq("user_id", userId).eq("provider", "apple");
+  if (res.error) throw new Error(res.error.message);
+}
+
+export async function deleteCalendarConnection(userId: string): Promise<void> {
+  const res = await db().from("calendar_connections").delete().eq("user_id", userId).eq("provider", "apple");
+  if (res.error) throw new Error(res.error.message);
+}
+
+/** Push a due check-in back, unless something else already fired or cancelled it. */
+export async function holdEvent(event: ScheduledEvent, untilIso: string): Promise<void> {
+  const res = await db()
+    .from("scheduled_events")
+    .update({ fire_at: untilIso, held_from: event.held_from ?? event.fire_at })
+    .eq("id", event.id)
+    .eq("status", "pending");
+  if (res.error) throw new Error(res.error.message);
 }
