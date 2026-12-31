@@ -5,6 +5,7 @@ export function pageLabel(path: string): string {
   if (path.startsWith("/dashboard")) return "Goals";
   if (path.startsWith("/goals/")) return "Goal detail";
   if (path.startsWith("/memory")) return "Memory";
+  if (path.startsWith("/calendar")) return "Calendar";
   if (path.startsWith("/admin/users")) return "Users";
   if (path.startsWith("/settings")) return "Settings";
   return path;

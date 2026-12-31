@@ -4,14 +4,14 @@ import AdminTools from "@/components/AdminTools";
 import SettingsForm from "@/components/SettingsForm";
 import { isAdmin } from "@/lib/admin";
 import { getCurrentUser } from "@/lib/auth";
-import { listMemories, listPendingResetRequests } from "@/lib/data";
+import { getCalendarConnection, listMemories, listPendingResetRequests } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const memories = await listMemories(user.id);
+  const [memories, calendar] = await Promise.all([listMemories(user.id), getCalendarConnection(user.id)]);
   const resetRequests = isAdmin(user.email) ? await listPendingResetRequests() : [];
   return (
     <main className="space-y-6 px-4 py-5">
@@ -31,6 +31,26 @@ export default async function SettingsPage() {
             <span className="block text-[15px] font-semibold">What Motiv remembers</span>
             <span className="block text-xs text-slate-500">
               {memories.length} saved {memories.length === 1 ? "memory" : "memories"} · view &amp; manage
+            </span>
+          </span>
+        </span>
+        <span className="text-slate-300">›</span>
+      </Link>
+
+      <Link
+        href="/calendar"
+        className="flex items-center justify-between rounded-2xl bg-white p-4 shadow-sm active:scale-[0.99]"
+      >
+        <span className="flex items-center gap-3">
+          <span className="text-2xl">📅</span>
+          <span>
+            <span className="block text-[15px] font-semibold">Calendar</span>
+            <span className={`block text-xs ${calendar?.status === "expired" ? "font-semibold text-red-600" : "text-slate-500"}`}>
+              {!calendar
+                ? "Connect your Apple Calendar"
+                : calendar.status === "expired"
+                  ? "Disconnected · tap to reconnect"
+                  : "Apple Calendar connected"}
             </span>
           </span>
         </span>

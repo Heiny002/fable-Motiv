@@ -130,4 +130,8 @@ export interface ScheduledEvent {
   status: "pending" | "fired" | "cancelled";
   created_at: string;
   fired_at: string | null;
+  // Coach-proposed check-ins wait for a meeting to end; ones the user asked for fire on time.
+  hold_if_busy: boolean;
+  // Original time, once a check-in has been held back.
+  held_from: string | null;
 }

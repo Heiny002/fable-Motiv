@@ -12,8 +12,10 @@ import {
   recentCheckIns,
   recentMessages,
 } from "../data";
+import { calendarContext } from "../calendar";
 import { userLocalDate } from "../date";
 import type { PublicUser } from "../types";
+import { calendarTools, isCalendarTool } from "./calendarTools";
 import { buildSystemPrompt } from "./prompt";
 import { coachTools, executeCoachTool } from "./tools";
 
@@ -84,7 +86,7 @@ export async function* coachTurn(
 
   const todayStr = userLocalDate(user.timezone, 0);
   const tomorrowStr = userLocalDate(user.timezone, 1);
-  const [goals, memories, checkIns, events, powerToday, powerTomorrow, powerDays, todayDay, history] =
+  const [goals, memories, checkIns, events, powerToday, powerTomorrow, powerDays, todayDay, history, calendar] =
     await Promise.all([
       listGoalsWithPlans(user.id),
       listMemories(user.id),
@@ -95,6 +97,7 @@ export async function* coachTurn(
       getPowerDaysBetween(user.id, userLocalDate(user.timezone, -90), todayStr),
       getPowerDay(user.id, todayStr),
       recentMessages(user.id),
+      calendarContext(user),
     ]);
 
   const system = buildSystemPrompt({
@@ -113,7 +116,9 @@ export async function* coachTurn(
     todayStr,
     streak: computeStreak(checkIns, user.timezone),
     voice: opts.voice,
+    calendar,
   });
+  const tools = calendar === null ? coachTools : coachTools.concat(calendarTools);
 
   // Rebuild the model transcript from stored structured content: messages that
   // carried tool_use/tool_result replay those blocks (so the coach's own memory
@@ -143,7 +148,7 @@ export async function* coachTurn(
         max_tokens: 16000,
         thinking: { type: "adaptive" },
         system,
-        tools: coachTools,
+        tools,
         messages,
       });
 
@@ -196,14 +201,16 @@ export async function* coachTurn(
         for (const block of response.content) {
           if (block.type !== "tool_use") continue;
           try {
-            console.log(`[coach] tool=${block.name} input=${JSON.stringify(block.input)}`);
+            // Calendar contents stay out of the server logs.
+            const isPrivate = isCalendarTool(block.name);
+            console.log(`[coach] tool=${block.name} input=${isPrivate ? "(private)" : JSON.stringify(block.input)}`);
             const outcome = await executeCoachTool(
               user,
               block.name,
               block.input as Record<string, unknown>
             );
             mutated = mutated || outcome.mutated;
-            console.log(`[coach] tool=${block.name} result=${outcome.result}`);
+            console.log(`[coach] tool=${block.name} result=${isPrivate ? "(private)" : outcome.result}`);
             // Surface a live indicator when the coach records a NEW memory
             // (deduped saves don't fire — nothing new was stored).
             if (outcome.memory?.created) {

@@ -14,6 +14,7 @@ import {
   updatePowerTask,
 } from "../data";
 import { userLocalDate } from "../date";
+import { executeCalendarTool, isCalendarTool } from "./calendarTools";
 
 // The Coach -> System command surface (per the Brain/Coach architecture docs),
 // implemented as native tool use instead of the docs' regex command extraction.
@@ -171,6 +172,11 @@ export const coachTools: Anthropic.Tool[] = [
         summary: { type: "string", description: "One-line description shown when the user taps the clock" },
         debrief_prompt: { type: "string", description: "What you intend to say/ask when it fires" },
         goal_id: { type: "string", description: "Related goal, if any" },
+        hold_if_busy: {
+          type: "boolean",
+          description:
+            "true for a check-in YOU proposed: if the user's calendar shows them in a meeting then, it waits until the meeting ends. Leave false when the user asked for this specific time, or it only makes sense at that moment.",
+        },
       },
       required: ["label"],
     },
@@ -248,6 +254,7 @@ export async function executeCoachTool(
   input: Record<string, unknown>
 ): Promise<ToolOutcome> {
   const userId = user.id;
+  if (isCalendarTool(name)) return executeCalendarTool(user, name, input);
   switch (name) {
     case "create_goal": {
       const goal = await createGoal({
@@ -356,6 +363,7 @@ export async function executeCoachTool(
         summary: String(input.summary ?? ""),
         debrief_prompt: String(input.debrief_prompt ?? ""),
         fire_at: fireAt,
+        hold_if_busy: input.hold_if_busy === true,
       });
       return { result: JSON.stringify({ event_id: event.id, fires_at: fireAt }), mutated: true };
     }
